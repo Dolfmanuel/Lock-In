@@ -1,0 +1,153 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lock-In Register</title>
+<meta name="theme-color" content="#14213d"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="claude:search" content="A goal register and habit tracker. Tick daily tasks, explain misses, track targets against dates, and save progress and compliance reports as PDF.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef2f9;--card:#fff;--ink:#14213d;--line:#dbe3f1;--blue:#2147b5;--red:#b42318;--gold:#f2b134}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1222;--card:#161f36;--ink:#edf1fb;--line:#2a3757;--blue:#93adff;--red:#ff9087}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Atkinson Hyperlegible',sans-serif}
+header{background:#14213d;color:#fff;padding:calc(22px + env(safe-area-inset-top)) 20px 20px;border-bottom:5px solid var(--gold);text-align:center}
+h1{margin:0;font-size:28px}h2{font-size:19px;margin:24px 0 10px}
+main{max-width:640px;margin:auto;padding:16px 16px 110px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:4px;background:var(--card);border-top:1px solid var(--line);padding:8px 6px calc(8px + env(safe-area-inset-bottom));z-index:5}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+button{cursor:pointer}nav button{flex:1;max-width:120px;border:0;padding:10px 2px;font-size:14px}nav .on{background:var(--blue);color:var(--bg);font-weight:700}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.row{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:8px 0;display:flex;gap:12px;align-items:center}
+.row>div{flex:1;min-width:0}.row:has(:checked){opacity:.65}small{display:block;opacity:.75;font-size:13px}
+input[type=checkbox]{width:26px;height:26px;accent-color:var(--blue);flex:none}
+.red{border:2px solid var(--red);background:var(--card);padding:16px;border-radius:14px;margin-bottom:12px}.bad{color:var(--red)}
+textarea,.wide{width:100%;margin:5px 0}a{color:var(--blue)}progress{width:100%;height:10px;accent-color:var(--gold)}
+blockquote{border-radius:18px;line-height:1.35}input[type=file]{max-width:100%}
+</style></head><body><header><h1>Lock-In Register</h1><small id="status">Sign in to continue</small></header><main>
+<form id="login"><h2>Welcome back</h2><input id="email" class="wide" type="email" autocomplete="username" placeholder="Email" required><input id="pass" class="wide" type="password" autocomplete="current-password" placeholder="Password" required><button class="wide">Sign in</button><p id="err" class="bad"></p></form>
+<nav id="nav"></nav><div id="view"></div><p id="out"></p></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const START='2027-01-01',$=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const iso=d=>new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10);
+// per = days in one cycle, n = times per cycle; target = number to reach by due
+const H=(id,area,name,n,per)=>({id,area,name,n,per});
+const T=(id,area,name,target,due)=>({id,area,name,target,due,cur:0});
+const defaults=[
+H('dev','Spiritual','Morning devotion',1,1),H('pray','Spiritual','Prayer before sleep',1,1),H('bible','Spiritual','Family Bible study',1,7),H('church','Spiritual','Sunday service',1,7),H('tithe','Spiritual','Tithe and offering',1,30),H('songs','Spiritual','Christian songs at home',1,1),
+H('gym','Health','Gym, 45 minutes',3,7),H('walk','Health','Walk, 20 minutes',5,7),H('food','Health','Early breakfast, last meal by 8PM',1,1),H('supp','Health','Supplements agreed with a pharmacist or doctor',1,1),H('sleep','Health','Rest: 7 hours in total, nap included',1,1),
+H('french','Growth','French, 20 minutes',5,7),H('kidtech','Growth','Study how to teach AI, coding, robotics',2,7),
+H('kids','Parenting','30 phone-free minutes with the kids',1,1),H('calm','Parenting','No arguing in front of the kids, no lies to them',1,1),H('rules','Parenting','Apply house rules calmly and the same way each time',1,1),
+H('eat','Family','Family eats out',1,14),H('out','Family','Family outing',1,30),H('couple','Family','Monthly rewind with wife',1,30),
+T('books','Growth','Books finished with wife',12,'2027-12-31'),T('cert','Growth','Teacher certificates (Microsoft, Google, AI in Education, Claude, Cambridge and others)',6,'2027-11-30'),T('toys','Parenting','New kids’ books, learning toys or experiences',24,'2027-12-31'),
+T('b1','Business','Launch 1: study abroad 1-1 sessions, first paid client',1,'2027-03-31'),T('b2','Business','Launch 2: digital tech product, first sale',1,'2027-05-31'),T('b3','Business','Launch 3: online training, first paid cohort',1,'2027-07-31'),T('b4','Business','Launch 4: YouTube channel, 12 videos',12,'2027-10-31'),T('b5','Business','Launch 5: AI automation, first paid client',1,'2027-11-30'),
+T('enrol','Business','Ascendia full enrolment payments',5,'2027-12-31'),T('fol','Business','Followers on your smallest handle',20000,'2027-12-31'),
+T('save','Money','Family savings (naira): set your amount',1,'2027-12-31'),T('stretch','Money','Net savings after debts, stretch (naira): set your amount',1,'2027-12-31'),T('liquid','Money','Liquid net worth (naira): set your amount',1,'2027-12-31'),T('home','Money','House bought or mortgage started',1,'2027-12-31')];
+const quotes=[
+['Commit thy works unto the LORD, and thy thoughts shall be established.','Proverbs 16:3, KJV','Which plan have you not yet committed to God?'],
+['The life which is unexamined is not worth living.','Socrates in Plato’s Apology, tr. Jowett','What habit have you never questioned?'],
+['And let us not be weary in well doing: for in due season we shall reap, if we faint not.','Galatians 6:9, KJV','Where are you tempted to quit too early?'],
+['While we are postponing, life speeds by.','Seneca, Letter 1, tr. Gummere','What will you stop putting off today?'],
+['He that is faithful in that which is least is faithful also in much.','Luke 16:10, KJV','Which small task deserves your full care?'],
+['No longer talk at all about the kind of man that a good man ought to be, but be such.','Marcus Aurelius, Meditations 10.16, tr. Long','What can you show today instead of saying?'],
+['Even so faith, if it hath not works, is dead, being alone.','James 2:17, KJV','What action matches your prayer today?'],
+['First say to yourself what you would be; and then do what you have to do.','Epictetus, Discourses 3.23','Who are you becoming by tonight?'],
+['So teach us to number our days, that we may apply our hearts unto wisdom.','Psalm 90:12, KJV','If today counts, what comes first?'],
+['When you have faults, do not fear to abandon them.','Confucius, Analects 1.8, tr. Legge','Which fault will you drop this week?'],
+['For which of you, intending to build a tower, sitteth not down first, and counteth the cost?','Luke 14:28, KJV','What will your biggest goal really cost?'],
+['Lost time is never found again.','Benjamin Franklin, Poor Richard','Where did yesterday’s time go?'],
+['Iron sharpeneth iron; so a man sharpeneth the countenance of his friend.','Proverbs 27:17, KJV','Who is sharpening you, and whom are you sharpening?'],
+['Go to the ant, thou sluggard; consider her ways, and be wise.','Proverbs 6:6, KJV','What can you do without being chased?']];
+let goals={},days={},tab='Home',span='Day',db=null,ready=false,dl=null,chain=Promise.resolve();
+const all=()=>Object.values({...Object.fromEntries(defaults.map(g=>[g.id,g])),...goals}).filter(g=>!g.off);
+const local=()=>{try{return JSON.parse(localStorage.lockin||'{}')}catch(e){return{}}};
+const sb=supabase.createClient('https://fbusjlrmudvgbmvvdatg.supabase.co','sb_publishable_Vtgn2bPDCEDwgh8YIEeg4g_JxnLt-qh');
+const put=(col,id,data)=>sb.from('records').upsert({col,id,data,updated_at:new Date().toISOString()}).then(r=>{if(r.error)throw r.error});
+function save(col,id,val){(col=='days'?days:goals)[id]=val;
+ chain=chain.then(()=>put(col,id,val)).then(()=>$('status').textContent='Saved and shared').catch(()=>$('status').textContent='Not saved. Check your connection, then tick again.');
+ render()}
+async function load(){await chain;const m=await sb.from('members').select('email'),r=await sb.from('records').select('*');
+ if(m.error||r.error){$('status').textContent='Could not load. Check your connection and reopen.';return}
+ if(!m.data.length){$('status').textContent='This account has not been given access.';return}
+ goals={};days={};for(const x of r.data){if(x.col=='days')days[x.id]={done:{},...x.data};else goals[x.id]=x.data}
+ ready=true;$('login').hidden=true;$('status').textContent='Saved and shared';render()}
+$('login').onsubmit=async e=>{e.preventDefault();const{error}=await sb.auth.signInWithPassword({email:$('email').value,password:$('pass').value});if(error){$('err').textContent=error.message;return}$('pass').blur();load()};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready)load()});
+const day=d=>JSON.parse(JSON.stringify(days[d]||{done:{},why:'',fix:'',fixed:false}));
+const freq=g=>g.n+(g.n>1?' times':' time')+({1:' a day',7:' a week',14:' every 2 weeks',30:' a month'}[g.per]);
+function score(g,from,to){let c=0,len=0;for(let d=new Date(from+'T12:00');iso(d)<=to;d.setDate(d.getDate()+1)){len++;if(days[iso(d)]?.done[g.id])c++}
+ const exp=Math.max(1,Math.floor(len*g.n/g.per));return{c,exp,p:Math.min(100,Math.round(c/exp*100))}}
+function pace(g){if(g.target==1&&g.name.includes('set your amount'))return'Set your target amount below';const t=Date.now(),a=+new Date(START),b=+new Date(g.due),exp=g.target*Math.min(1,Math.max(0,(t-a)/(b-a)));
+ return g.cur>=g.target?'Done':g.cur<Math.floor(exp)?'Behind: should be at '+Math.floor(exp).toLocaleString():t>b?'Overdue':'On pace'}
+function range(k,now){const d=new Date(now+'T12:00'),y=d.getFullYear(),m=d.getMonth();let a=new Date(d),b=new Date(d);
+ if(k=='Week'||k=='Fortnight'){a.setDate(d.getDate()-(d.getDay()+6)%7);if(k=='Fortnight'&&Math.abs(Math.round((a-new Date('2027-01-04T12:00'))/6048e5)%2))a.setDate(a.getDate()-7);b=new Date(a);b.setDate(a.getDate()+(k=='Week'?6:13))}
+ if(k=='Month'){a=new Date(y,m,1,12);b=new Date(y,m+1,0,12)}
+ if(k=='Quarter'){a=new Date(y,m-m%3,1,12);b=new Date(y,m-m%3+3,0,12)}
+ if(k=='Year'){a=new Date(y,0,1,12);b=new Date(y,11,31,12)}
+ return[iso(a)<START?START:iso(a),iso(b)]}
+function checklist(now){const[from,to]=range(span,now),habits=all().filter(g=>g.per);
+ const row=g=>{const w=range({1:'Day',7:'Week',14:'Fortnight',30:'Month'}[g.per],now),c=score(g,w[0],now).c;return`<label class="row"><input type="checkbox" data-d="${now}" data-g="${esc(g.id)}" ${days[now]?.done[g.id]?'checked':''}><div>${esc(g.name)}<small>${esc(g.area)}, ${g.per==1?'today':c+' of '+g.n+' done this '+{7:'week',14:'fortnight',30:'month'}[g.per]}${g.per>1&&c>=g.n?', complete':''}</small></div></label>`};
+ const pct=span=='Day'?Math.round(100*habits.filter(g=>g.per==1&&days[now]?.done[g.id]).length/(habits.filter(g=>g.per==1).length||1)):Math.round(habits.reduce((s,g)=>s+score(g,from,now).p,0)/(habits.length||1));
+ let h=`<h2>${span}: ${from}${span=='Day'?'':' to '+to}</h2><p>${pct}% ${span=='Day'?'of daily tasks done':'habit compliance so far'}</p><progress max="100" value="${pct}"></progress>`;
+ if(span=='Day')h+=habits.filter(g=>g.per==1).map(row).join('');
+ if(span=='Week')h+=habits.filter(g=>g.per==7||g.per==14).map(row).join('');
+ if(span=='Month')h+=habits.filter(g=>g.per==30).map(row).join('');
+ if(span=='Quarter'||span=='Year')h+=habits.map(g=>`<div class="row"><div>${esc(g.name)}</div>${score(g,from,now).p}%</div>`).join('');
+ if(span!='Day'){const t=all().filter(g=>g.target).map(g=>{const f=Math.min(1,Math.max(0,(new Date(to)-new Date(START))/(new Date(g.due)-new Date(START)||1))),need=Math.floor(g.target*f),due=g.due>=from&&g.due<=to;return{g,need,show:span=='Week'?due:due||need>=1&&(span=='Year'||g.cur<need)}}).filter(x=>x.show);
+  h+=`<h2>Targets for this ${span.toLowerCase()}</h2>`+(t.map(({g,need})=>`<div class="row"><div>${esc(g.name)}<small>${(+g.cur).toLocaleString()} now, ${Math.max(need,0).toLocaleString()} needed by ${g.due<to?g.due:to}${g.cur>=need&&need>0?', met':''}</small></div><button data-upd="${esc(g.id)}">Update</button></div>`).join('')||'<p>No targets fall due here.</p>')}
+ return h}
+function streak(){const need=all().filter(g=>g.per==1);let n=0;const d=new Date();d.setHours(12,0,0,0);
+ const good=()=>need.filter(g=>days[iso(d)]?.done[g.id]).length>=need.length*.8;
+ if(!good())d.setDate(d.getDate()-1);while(iso(d)>=START&&good()){n++;d.setDate(d.getDate()-1)}return n}
+function topBox(now){if(span!='Day')return'';const top=days[now]?.top||[];
+ return`<p><b>Streak: ${streak()} day(s)</b> with at least 80% of daily tasks done.</p><h2>Top 3 before social media</h2>`+[0,1,2].map(i=>`<div class="row"><input type="checkbox" aria-label="Task ${i+1} done" data-topdone="${i}" ${top[i]?.ok?'checked':''}><div><input class="wide" aria-label="Task ${i+1}" data-top="${i}" placeholder="Task ${i+1}" value="${esc(top[i]?.t)}"></div></div>`).join('')}
+function render(){
+ if(!ready||document.activeElement?.matches('textarea,input:not([type=checkbox])'))return;
+ $('nav').innerHTML=['Home','Today','Goals','Reports','Alarms'].map(t=>`<button class="${t==tab?'on':''}" data-tab="${t}">${t}</button>`).join('');
+ const now=iso(new Date()),y=iso(new Date(Date.now()-864e5)),rec=day(now);let h='';
+ if(tab=='Home'){const q=quotes[Math.max(0,Math.round((new Date(now)-new Date(START))/864e5))%quotes.length];
+  h+=`<h2>Today’s nugget, ${now}</h2><blockquote style="margin:0;padding:20px;background:var(--card);border-left:5px solid var(--blue);font-size:23px">${esc(q[0])}<small>${esc(q[1])}</small></blockquote><p><b>Think about it:</b> ${esc(q[2])}</p><button data-tab="Today">Open today’s list</button>`}
+ if(tab=='Today'){
+  const prev=day(y),missed=all().filter(g=>g.per==1&&!prev.done[g.id]);
+  if(y>=START&&missed.length&&!prev.why)h+=`<div class="red"><b class="bad">You missed ${missed.length} daily commitments yesterday.</b><small>${esc(missed.map(g=>g.name).join('; '))}</small>Forgot to tick? Do it below under Yesterday. Otherwise, explain.<textarea id="why" placeholder="The real reason"></textarea><textarea id="fix" placeholder="Catch-up task for today"></textarea><button data-act="why">Save reason and task</button></div>`;
+  if(prev.why){const m=`Yesterday I missed: ${missed.map(g=>g.name).join(', ')}. Reason: ${prev.why}. Catch-up: ${prev.fix}`;
+   h+=`<div class="row"><div>Catch-up: ${esc(prev.fix)}<br><a target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(m)}">Send my miss report to my wife</a></div><input type="checkbox" aria-label="Catch-up done" data-fix="${y}" ${prev.fixed?'checked':''}></div>`}
+  h+=`<p>${['Day','Week','Month','Quarter','Year'].map(k=>`<button data-span="${k}" ${k==span?'style="background:var(--blue);color:var(--bg)"':''}>${k}</button>`).join(' ')}</p>`+topBox(now)+checklist(now);
+  for(const [label,d] of [['Yesterday',y]]){if(d<START||span!='Day')continue;
+   const list=all().filter(g=>g.per==1).map(g=>`<label class="row"><input type="checkbox" data-d="${d}" data-g="${g.id}" ${days[d]?.done[g.id]?'checked':''}><div>${esc(g.name)}<small>${g.area}, ${freq(g)}</small></div></label>`).join('');
+   h+=d==now?`<h2>${label}, ${d}</h2>${list}`:`<details><summary>${label}</summary>${list}</details>`}
+ }
+ if(tab=='Goals'){
+  h+=all().filter(g=>g.target).map(g=>`<div class="row"><div><b>${esc(g.name)}</b><small>${g.area}, due ${g.due}. ${(+g.cur).toLocaleString()} of ${(+g.target).toLocaleString()}</small><progress max="${+g.target}" value="${+g.cur}"></progress><span class="${/Be|Over/.test(pace(g))?'bad':''}">${pace(g)}</span></div><button data-upd="${esc(g.id)}">Update</button></div>`).join('');
+  h+=`<h2>Add or change a goal</h2><select id="pick" class="wide"><option value="">New goal</option>${all().map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select><input id="name" class="wide" placeholder="Specific action or result"><select id="type" class="wide"><option value="1">Daily habit</option><option value="7">Weekly habit</option><option value="14">Fortnightly habit</option><option value="30">Monthly habit</option><option value="t">Number to reach by a date</option></select><input id="num" class="wide" type="number" min="1" placeholder="Times per period, or target number"><input id="due" class="wide" type="date" value="2027-12-31"><button data-act="goal">Save goal</button> <button data-act="off">Retire chosen goal</button>`;
+ }
+ if(tab=='Reports')h+=`<p>Pick the period, then save a PDF. Open the file to print it.</p><input id="from" type="date" value="${now.slice(0,8)}01"> to <input id="to" type="date" value="${now}"><p><button data-act="progress">Save progress report</button> <button data-act="comply">Save compliance report</button></p><p id="msg"></p><h2>Backup</h2><p>Keep your own copy. Save a backup once a month.</p><button data-act="backup">Save backup</button> <label>Restore: <input type="file" id="restore" accept=".json"></label><h2>Monthly reality check with your wife</h2><p>What is behind, and why? Which one goal gets cut or delayed? Did we sleep enough? What is the single priority next month?</p>`;
+ if(tab=='Alarms')h+=`<h2>Account</h2><input id="newpass" class="wide" type="password" autocomplete="new-password" placeholder="New password, 8 or more characters"><button data-act="newpass">Change password</button> <button data-act="signout">Sign out</button><h2>Alarms</h2><p>This page cannot ring when it is closed, so your phone calendar does that. Save the file, open it, and add the events. Check that alerts are switched on.</p><p>06:30 devotion, 07:30 breakfast, 09:30 focus block, 11:00 gym (Mon, Wed, Fri), 13:00 nap, 14:00 French, 19:30 last meal, 00:30 prayer and sleep, Sunday 18:00 weekly review.</p><button data-act="ics">Save alarm file</button><p id="msg"></p>`;
+ $('view').innerHTML=h}
+function out(filename,data){const a=document.createElement('a');a.href=URL.createObjectURL(data instanceof Blob?data:new Blob([data]));a.download=filename;document.body.appendChild(a);a.click();a.remove();$('msg').textContent='Saved to your downloads.'}
+function report(kind){const from=$('from').value>START?$('from').value:START,to=$('to').value;
+ if(to<from){$('msg').textContent='Choose an end date on or after '+from+'.';return}
+ const doc=new jspdf.jsPDF();let y=15;const line=t=>{for(const s of doc.splitTextToSize(t,180)){if(y>285){doc.addPage();y=15}doc.text(s,15,y);y+=6}};
+ line((kind=='comply'?'Compliance':'Progress')+' report, '+from+' to '+to);y+=4;
+ if(kind=='comply'){let s=0,k=0;for(const g of all().filter(g=>g.per)){const r=score(g,from,to);s+=r.p;k++;line(`${g.name}: ${r.c} of ${r.exp} (${r.p}%)`)}
+  y+=4;line('Overall compliance: '+Math.round(s/(k||1))+'%');y+=4;line('Reasons for misses');for(const d of Object.keys(days).sort())if(d>=from&&d<=to&&days[d].why)line(`${d}: ${days[d].why}. Catch-up ${days[d].fixed?'done':'not done'}.`)}
+ else{line('Target figures are as at '+iso(new Date()));for(const g of all().filter(g=>g.target))line(`${g.name}: ${g.cur} of ${g.target}, due ${g.due}. ${pace(g)}`)}
+ out(kind+'-report-'+to+'.pdf',doc.output('blob'))}
+function ics(){const ev=(t,n,r)=>`BEGIN:VEVENT\r\nUID:${t}-${n.replace(/ /g,'')}@lockin\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:${t<'0600'?'20270103':'20270104'}T${t}00\r\nDURATION:PT15M\r\nRRULE:FREQ=${r||'DAILY'}\r\nSUMMARY:${n}\r\nBEGIN:VALARM\r\nTRIGGER:PT0M\r\nACTION:DISPLAY\r\nDESCRIPTION:${n}\r\nEND:VALARM\r\nEND:VEVENT\r\n`;
+ out('lock-in-alarms.ics','BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:lockin\r\n'+ev('0630','Devotion')+ev('0730','Breakfast')+ev('0930','Focus block: one goal only')+ev('1100','Gym','WEEKLY;BYDAY=MO,WE,FR')+ev('1300','Nap')+ev('1400','French')+ev('1930','Last meal')+ev('0030','Prayer and sleep')+ev('1800','Weekly review','WEEKLY;BYDAY=SU')+'END:VCALENDAR\r\n')}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const a=b.dataset.act;b.blur();
+ if(b.dataset.tab){tab=b.dataset.tab;render()}
+ if(b.dataset.span){span=b.dataset.span;render()}
+ if(b.dataset.upd){const g=all().find(g=>g.id==b.dataset.upd);const box=document.createElement('input');box.type='number';box.value=g.cur;box.className='wide';box.setAttribute('aria-label','Current total');b.replaceWith(box);box.focus();box.onchange=()=>{box.blur();save('goals',g.id,{...g,cur:+box.value})}}
+ if(a=='why'){const w=$('why').value.trim(),f=$('fix').value.trim();if(w.length<10||!f){alertLine(b);return}const y=iso(new Date(Date.now()-864e5));save('days',y,{...day(y),why:w,fix:f})}
+ if(a=='goal'){const old=all().find(g=>g.id==$('pick').value),name=$('name').value.trim()||old?.name,t=$('type').value,num=+$('num').value;if(!name||!(num>0)){alertLine(b);return}
+  const id=old?.id||'g'+Date.now(),area=old?.area||'New';save('goals',id,t=='t'?{id,area,name,target:num,due:$('due').value,cur:old?.cur||0}:{id,area,name,n:num,per:+t})}
+ if(a=='off'){const g=all().find(g=>g.id==$('pick').value);if(g)save('goals',g.id,{...g,off:true})}
+ if(a=='progress'||a=='comply')report(a);if(a=='ics')ics();if(a=='newpass'){const p=$('newpass').value;if(p.length<8)$('msg').textContent='Use at least 8 characters.';else sb.auth.updateUser({password:p}).then(r=>$('msg').textContent=r.error?r.error.message:'Password changed.')}if(a=='signout')sb.auth.signOut().then(()=>location.reload());if(a=='backup')out('lock-in-backup.json',JSON.stringify({goals,days}))});
+function alertLine(b){b.textContent='Fill in every box properly, then tap again'}
+document.addEventListener('change',e=>{const t=e.target,d=t.dataset.d;
+ const i=t.dataset.top??t.dataset.topdone;if(i!==undefined){const k=iso(new Date()),r=day(k);r.top=[0,1,2].map(n=>r.top?.[n]||{t:'',ok:false});if(t.dataset.top!==undefined)r.top[i].t=t.value;else{r.top[i].ok=t.checked;t.blur()}save('days',k,r);return}
+ if(t.id=='restore'){t.files[0]?.text().then(x=>{const r=JSON.parse(x);if(!r.goals||!r.days)throw 0;for(const col of['goals','days'])for(const[id,v]of Object.entries(r[col]))save(col,id,v);$('msg').textContent='Restore sent.'}).catch(()=>$('msg').textContent='That is not a Lock-In backup file.');return}
+ if(d){const r=day(d);r.done[t.dataset.g]=t.checked;t.blur();save('days',d,r)}
+ if(t.dataset.fix){t.blur();save('days',t.dataset.fix,{...day(t.dataset.fix),fixed:t.checked})}
+ if(t.id=='pick'){const g=all().find(g=>g.id==t.value);if(g){$('name').value=g.name;$('type').value=g.target?'t':g.per;$('num').value=g.target||g.n;if(g.due)$('due').value=g.due}}});
+sb.auth.getSession().then(({data})=>{if(data.session){$('login').hidden=true;load()}});
+</script></body></html>
